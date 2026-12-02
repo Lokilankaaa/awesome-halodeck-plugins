@@ -1,0 +1,86 @@
+name: Validate Community Store Index
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+  schedule:
+    - cron: '0 4 * * 1'
+  workflow_dispatch:
+
+jobs:
+  validate:
+    name: Validate community-stores.json & Feed Reachability
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Validate JSON schema, HTTPS policy & live feed reachability
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $path = "community-stores.json"
+          if (-not (Test-Path $path)) { throw "Missing community-stores.json" }
+
+          $index = Get-Content $path -Raw -Encoding UTF8 | ConvertFrom-Json
+          if ($index.schemaVersion -ne 1) { throw "Unsupported schemaVersion: $($index.schemaVersion)" }
+          if ([string]::IsNullOrWhiteSpace($index.disclaimer)) { throw "disclaimer must not be empty" }
+          if ($null -eq $index.stores) { throw "stores array is missing" }
+
+          $seenIds = @{}
+          foreach ($entry in $index.stores) {
+            if ([string]::IsNullOrWhiteSpace($entry.id)) { throw "Store entry missing id" }
+            if ($seenIds.ContainsKey($entry.id)) { throw "Duplicate store id: $($entry.id)" }
+            $seenIds[$entry.id] = $true
+
+            if ([string]::IsNullOrWhiteSpace($entry.name)) { throw "$($entry.id): missing name" }
+            if ([string]::IsNullOrWhiteSpace($entry.author)) { throw "$($entry.id): missing author" }
+            if ([string]::IsNullOrWhiteSpace($entry.warning)) { throw "$($entry.id): missing warning" }
+
+            foreach ($urlField in @('homepage', 'storeUrl', 'fallbackUrl')) {
+              $val = $entry.$urlField
+              if ([string]::IsNullOrWhiteSpace($val)) {
+                if ($urlField -eq 'fallbackUrl') { continue }
+                throw "$($entry.id): missing $urlField"
+              }
+              if (-not ($val -match '^https://')) {
+                throw "$($entry.id): $urlField must use https:// ($val)"
+              }
+            }
+
+            $feedUrls = @($entry.storeUrl)
+            if (-not [string]::IsNullOrWhiteSpace($entry.fallbackUrl)) {
+              $feedUrls += $entry.fallbackUrl
+            }
+
+            $feedLoaded = $false
+            foreach ($feedUrl in $feedUrls) {
+              try {
+                Write-Host "[CHECK] Fetching $feedUrl ..."
+                $resp = Invoke-WebRequest -Uri $feedUrl -TimeoutSec 15 -UseBasicParsing
+                if ($resp.StatusCode -lt 200 -or $resp.StatusCode -ge 300) { continue }
+                $catalog = $resp.Content | ConvertFrom-Json
+                if ($null -eq $catalog.plugins -or $catalog.plugins.Count -eq 0) {
+                  throw "Feed returned 0 plugins"
+                }
+                foreach ($p in $catalog.plugins) {
+                  if (-not ($p.zipUrl -match '^https://')) {
+                    throw "Plugin $($p.id) has non-https zipUrl: $($p.zipUrl)"
+                  }
+                }
+                Write-Host "[OK] $($entry.id): loaded $($catalog.plugins.Count) plugin(s) from $feedUrl" -ForegroundColor Green
+                $feedLoaded = $true
+                break
+              } catch {
+                Write-Warning "Failed $feedUrl : $($_.Exception.Message)"
+              }
+            }
+
+            if (-not $feedLoaded) {
+              throw "$($entry.id): could not load a valid store.json from any declared URL"
+            }
+          }
+
+          Write-Host "All $($seenIds.Count) community store feed(s) validated successfully!" -ForegroundColor Green
