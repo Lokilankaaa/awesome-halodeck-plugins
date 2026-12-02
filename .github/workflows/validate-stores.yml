@@ -126,7 +126,25 @@ jobs:
                 }
                 Write-Host "[SHA256 OK] $($p.id): $actualSha" -ForegroundColor Green
 
-                Expand-Archive -Path $zipFile -DestinationPath $extractDir -Force
+                Add-Type -AssemblyName System.IO.Compression.FileSystem
+                New-Item -ItemType Directory -Force -Path $extractDir | Out-Null
+                $extractRoot = [System.IO.Path]::GetFullPath($extractDir).TrimEnd([System.IO.Path]::DirectorySeparatorChar) + [System.IO.Path]::DirectorySeparatorChar
+                $za = [System.IO.Compression.ZipFile]::OpenRead($zipFile)
+                try {
+                  foreach ($ze in $za.Entries) {
+                    $normName = ($ze.FullName -replace '\\', '/').TrimStart('/')
+                    if ([string]::IsNullOrWhiteSpace($normName) -or $normName.EndsWith('/')) { continue }
+                    $targetPath = [System.IO.Path]::GetFullPath((Join-Path $extractDir $normName))
+                    if (-not $targetPath.StartsWith($extractRoot, [System.StringComparison]::Ordinal)) {
+                      throw "Zip-Slip detected in $($p.id): $($ze.FullName)"
+                    }
+                    $parentDir = Split-Path -Parent $targetPath
+                    if ($parentDir) { New-Item -ItemType Directory -Force -Path $parentDir | Out-Null }
+                    [System.IO.Compression.ZipFileExtensions]::ExtractToFile($ze, $targetPath, $true)
+                  }
+                } finally {
+                  $za.Dispose()
+                }
                 $manifestFile = Get-ChildItem -Path $extractDir -Filter "plugin.json" -Recurse -File | Select-Object -First 1
                 if (-not $manifestFile) { throw "Plugin zip $($p.id) missing plugin.json" }
                 $manifest = Get-Content $manifestFile.FullName -Raw -Encoding UTF8 | ConvertFrom-Json
