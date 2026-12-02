@@ -66,9 +66,9 @@
 
 | 插件 / 源名称 | 作者 / Author | 分类 / Category | 风险提示 / Notice | 简介 / Description | 第三方 `store.json` | 源码 / Repo |
 | :--- | :--- | :---: | :--- | :--- | :--- | :--- |
-| **单机修改器中心 (`community.trainer-hub`)** | [@daxiwow](https://github.com/daxiwow) | Trainer | ⚠️ 仅限单机游玩，切勿用于联机/反作弊游戏 | 搜索、下载与侧栏一键启停 FLiNG 单机修改器，支持中文游戏名反查与反作弊二次确认。 | [store.json](https://cdn.jsdelivr.net/gh/daxiwow/halodeck-trainer-hub@main/store/store.json) | [halodeck-trainer-hub](https://github.com/daxiwow/halodeck-trainer-hub) |
+| **单机修改器中心 (`community.trainer-hub`)** | [@daxiwow](https://github.com/daxiwow) | Trainer | ⚠️ 仅限单机游玩，切勿用于联机/反作弊游戏 | 搜索、下载与侧栏一键启停 FLiNG 单机修改器，支持中文游戏名反查与反作弊二次确认。 | [store.json (`dc6253f`)](https://cdn.jsdelivr.net/gh/daxiwow/halodeck-trainer-hub@dc6253f46b7dd5952d58261d9dcd98b9f26de1f2/store/store.json) | [halodeck-trainer-hub](https://github.com/daxiwow/halodeck-trainer-hub) |
 
-*💡 在 HaloDeck `v0.6.5.1+` 的 **「插件商店」** 中打开 **「包含社区第三方源（非官方）」** 开关即可免填链接直接检索上述社区源，对应机器索引见 [`community-stores.json`](community-stores.json) 与主仓 [`plugins/community-stores.json`](https://github.com/Lokilankaaa/HaloDeck/blob/main/plugins/community-stores.json)。*
+*💡 **防事后投毒机制**：`community-stores.json` 中每条社区源均强制锁定 **不可变 40 位 Commit SHA**（禁止 `@main` 浮动分支），且 CI 会实际下载 `.zip` 校验 64 位 **SHA-256** 与零黑盒二进制扫描；作者更新版本需提 1 行 PR 升级 Commit SHA。在 HaloDeck `v0.6.5.1+` 的 **「插件商店」** 中打开 **「包含社区第三方源（非官方）」** 开关即可免填链接直接检索，对应机器索引见 [`community-stores.json`](community-stores.json) 与主仓 [`plugins/community-stores.json`](https://github.com/Lokilankaaa/HaloDeck/blob/main/plugins/community-stores.json)。*
 
 ---
 

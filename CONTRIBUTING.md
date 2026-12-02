@@ -14,13 +14,14 @@
 
 ## 通道 B：登记「社区第三方插件源」（非官方担保）
 适用于不在官方纯净商店收录范围的开源插件（如单机修改器等），或作者独立维护的多插件源：
-1. 在你自己的公开 GitHub 仓库中维护标准格式的 `store.json`（必须使用 `https://` 且建议为 `.zip` 资产提供 `sha256` 校验和）。
+1. 在你自己的公开 GitHub 仓库中维护标准格式的 `store.json`（必须使用 `https://` 且**必须为每个插件 `.zip` 资产提供 64 位 `sha256` 校验和**）。
 2. Fork 本仓库并同时更新以下两处：
-   - **`community-stores.json`**：追加一条源记录（需包含唯一的 `id`、`name`、`author`、`category`、明确的风险提示 `warning`、`homepage`、`storeUrl` 及可选 `fallbackUrl`）；
+   - **`community-stores.json`**：追加一条源记录，**必须锁定不可变的 40 位 `pinnedCommit` SHA**，且 `storeUrl` 与 `fallbackUrl` 必须包含该 40 位 SHA（禁止 `@main` / `/main/` 等浮动分支，防事后静默投毒），同时提供唯一的 `id`、`name`、`author`、`category`、明确的风险提示 `warning`、`homepage`；
    - **`README.md`**：在「社区第三方插件与源」表格中追加对应一行。
-3. 提交 PR 后，`.github/workflows/validate-stores.yml` 会自动验证：
-   - JSON 格式、字段完整度与唯一性；
-   - 所有 URL 均为 `https://`；
-   - `storeUrl` / `fallbackUrl` 线上可达且返回的插件清单结构合法。
+3. 提交 PR 后，`.github/workflows/validate-stores.yml` 会自动执行全链路供应链校验：
+   - 强制校验 40 位 `pinnedCommit` 与不可变 URL（拦截任何 `@main` / `@master` 浮动链接）；
+   - 强制校验 `store.json` 中每个插件包含合法 64 位 `sha256` 且使用 `https://`；
+   - 实际下载 `.zip` 核验真实 SHA-256 一致性，并解压执行零黑盒二进制与高危混淆脚本静态扫描。
+4. 后续发布新版本时，只需提交一个更新 40 位 `pinnedCommit` 与对应 URL 的 1 行 PR 即可。
 
 > **治理原则**：本仓库不收录闭源黑盒、混淆后门或针对联机网游的外挂/反作弊绕过工具；若登记源长期失效或出现恶意代码，维护者保留随时移除条目的权利。

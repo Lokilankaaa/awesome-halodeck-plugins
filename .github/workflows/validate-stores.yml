@@ -11,13 +11,13 @@ on:
 
 jobs:
   validate:
-    name: Validate community-stores.json & Feed Reachability
+    name: Pin-SHA, Zip SHA-256 & Security Audit
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Validate JSON schema, HTTPS policy & live feed reachability
+      - name: Validate immutable 40-char commit pinning, zip SHA-256 & static security scan
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -29,6 +29,20 @@ jobs:
           if ([string]::IsNullOrWhiteSpace($index.disclaimer)) { throw "disclaimer must not be empty" }
           if ($null -eq $index.stores) { throw "stores array is missing" }
 
+          $mutableRefPattern = '(?i)(@(main|master|head|latest)\b|/(main|master|head|latest)/)'
+          $forbiddenBinaryExts = @('.exe', '.sys', '.ocx', '.scr', '.com', '.msi', '.pyd', '.so', '.dylib')
+          $suspiciousPatterns = @(
+            '(?i)-enc(odedcommand)?\b',
+            '(?i)\bInvoke-Expression\b',
+            '(?i)\bIEX\s*\(',
+            '(?i)DownloadString\s*\(',
+            '(?i)FromBase64String\s*\(',
+            '(?i)\bschtasks(\.exe)?\b',
+            '(?i)HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run',
+            '(?i)HKLM\\Software\\Microsoft\\Windows\\CurrentVersion\\Run'
+          )
+          $scanExts = @('.js', '.ts', '.html', '.ps1', '.cmd', '.bat', '.cs', '.py')
+
           $seenIds = @{}
           foreach ($entry in $index.stores) {
             if ([string]::IsNullOrWhiteSpace($entry.id)) { throw "Store entry missing id" }
@@ -39,14 +53,28 @@ jobs:
             if ([string]::IsNullOrWhiteSpace($entry.author)) { throw "$($entry.id): missing author" }
             if ([string]::IsNullOrWhiteSpace($entry.warning)) { throw "$($entry.id): missing warning" }
 
+            # 1. Enforce immutable 40-char commit SHA pinning (anti-rug-pull)
+            $commit = [string]$entry.pinnedCommit
+            if (-not ($commit -match '^[a-fA-F0-9]{40}$')) {
+              throw "$($entry.id): pinnedCommit must be a 40-char Git commit SHA (got '$commit')"
+            }
+
             foreach ($urlField in @('homepage', 'storeUrl', 'fallbackUrl')) {
-              $val = $entry.$urlField
+              $val = [string]$entry.$urlField
               if ([string]::IsNullOrWhiteSpace($val)) {
                 if ($urlField -eq 'fallbackUrl') { continue }
                 throw "$($entry.id): missing $urlField"
               }
               if (-not ($val -match '^https://')) {
                 throw "$($entry.id): $urlField must use https:// ($val)"
+              }
+              if ($urlField -in @('storeUrl', 'fallbackUrl')) {
+                if ($val -match $mutableRefPattern) {
+                  throw "$($entry.id): $urlField MUST NOT reference a mutable branch (@main/@master): $val"
+                }
+                if (-not $val.Contains($commit)) {
+                  throw "$($entry.id): $urlField must contain pinnedCommit $commit ($val)"
+                }
               }
             }
 
@@ -55,32 +83,89 @@ jobs:
               $feedUrls += $entry.fallbackUrl
             }
 
-            $feedLoaded = $false
+            $catalog = $null
             foreach ($feedUrl in $feedUrls) {
               try {
-                Write-Host "[CHECK] Fetching $feedUrl ..."
-                $resp = Invoke-WebRequest -Uri $feedUrl -TimeoutSec 15 -UseBasicParsing
+                Write-Host "[CHECK] Fetching pinned feed $feedUrl ..."
+                $resp = Invoke-WebRequest -Uri $feedUrl -TimeoutSec 20 -UseBasicParsing
                 if ($resp.StatusCode -lt 200 -or $resp.StatusCode -ge 300) { continue }
                 $catalog = $resp.Content | ConvertFrom-Json
-                if ($null -eq $catalog.plugins -or $catalog.plugins.Count -eq 0) {
-                  throw "Feed returned 0 plugins"
+                if ($null -ne $catalog.plugins -and $catalog.plugins.Count -gt 0) {
+                  Write-Host "[OK] $($entry.id): loaded $($catalog.plugins.Count) plugin(s) from $feedUrl" -ForegroundColor Green
+                  break
                 }
-                foreach ($p in $catalog.plugins) {
-                  if (-not ($p.zipUrl -match '^https://')) {
-                    throw "Plugin $($p.id) has non-https zipUrl: $($p.zipUrl)"
-                  }
-                }
-                Write-Host "[OK] $($entry.id): loaded $($catalog.plugins.Count) plugin(s) from $feedUrl" -ForegroundColor Green
-                $feedLoaded = $true
-                break
               } catch {
                 Write-Warning "Failed $feedUrl : $($_.Exception.Message)"
               }
             }
 
-            if (-not $feedLoaded) {
-              throw "$($entry.id): could not load a valid store.json from any declared URL"
+            if ($null -eq $catalog -or $null -eq $catalog.plugins -or $catalog.plugins.Count -eq 0) {
+              throw "$($entry.id): could not load a valid store.json from any pinned URL"
+            }
+
+            # 2. Verify every plugin's zip SHA-256 + extract & run binary/static security scan
+            foreach ($p in $catalog.plugins) {
+              if (-not ($p.zipUrl -match '^https://')) {
+                throw "Plugin $($p.id) has non-https zipUrl: $($p.zipUrl)"
+              }
+              $expectedSha = ([string]$p.sha256).Trim().ToLowerInvariant()
+              if (-not ($expectedSha -match '^[a-f0-9]{64}$')) {
+                throw "Plugin $($p.id) MUST declare a valid 64-char sha256 in store.json (got '$expectedSha')"
+              }
+
+              $tmpRoot = Join-Path $env:RUNNER_TEMP ("audit_" + ($p.id -replace '[^a-zA-Z0-9._-]', '_') + "_" + [Guid]::NewGuid().ToString('N').Substring(0,8))
+              New-Item -ItemType Directory -Force -Path $tmpRoot | Out-Null
+              $zipFile = Join-Path $tmpRoot "plugin.zip"
+              $extractDir = Join-Path $tmpRoot "unzipped"
+              try {
+                Write-Host "[DOWNLOAD] Verifying $($p.id) v$($p.version) from $($p.zipUrl) ..."
+                Invoke-WebRequest -Uri $p.zipUrl -OutFile $zipFile -TimeoutSec 60 -UseBasicParsing
+                $actualSha = (Get-FileHash -Path $zipFile -Algorithm SHA256).Hash.ToLowerInvariant()
+                if ($actualSha -ne $expectedSha) {
+                  throw "SHA-256 MISMATCH for $($p.id)! Expected=$expectedSha Actual=$actualSha"
+                }
+                Write-Host "[SHA256 OK] $($p.id): $actualSha" -ForegroundColor Green
+
+                Expand-Archive -Path $zipFile -DestinationPath $extractDir -Force
+                $manifestFile = Get-ChildItem -Path $extractDir -Filter "plugin.json" -Recurse -File | Select-Object -First 1
+                if (-not $manifestFile) { throw "Plugin zip $($p.id) missing plugin.json" }
+                $manifest = Get-Content $manifestFile.FullName -Raw -Encoding UTF8 | ConvertFrom-Json
+
+                $forbidden = Get-ChildItem -Path $extractDir -Recurse -File | Where-Object {
+                  $forbiddenBinaryExts -contains $_.Extension.ToLowerInvariant()
+                }
+                if ($forbidden) {
+                  $list = ($forbidden | ForEach-Object { $_.Name }) -join ', '
+                  throw "Forbidden binary detected inside $($p.id) zip: $list"
+                }
+
+                # Allow .dll ONLY if declared as backend.executable for HaloDeck --plugin-worker
+                $dlls = Get-ChildItem -Path $extractDir -Recurse -File | Where-Object { $_.Extension.ToLowerInvariant() -eq '.dll' }
+                foreach ($dll in $dlls) {
+                  $declaredExe = if ($manifest.backend -and $manifest.backend.executable) { [System.IO.Path]::GetFileName([string]$manifest.backend.executable) } else { "" }
+                  if ($dll.Name -ne $declaredExe) {
+                    throw "Unexpected undeclared DLL inside $($p.id) zip: $($dll.Name)"
+                  }
+                }
+
+                $textFiles = Get-ChildItem -Path $extractDir -Recurse -File | Where-Object {
+                  $scanExts -contains $_.Extension.ToLowerInvariant()
+                }
+                foreach ($tf in $textFiles) {
+                  $content = Get-Content $tf.FullName -Raw -ErrorAction SilentlyContinue
+                  if (-not $content) { continue }
+                  foreach ($pat in $suspiciousPatterns) {
+                    if ($content -match $pat) {
+                      throw "Static security scan matched high-risk pattern '$pat' in $($p.id)/$($tf.Name)"
+                    }
+                  }
+                }
+                Write-Host "[AUDIT OK] $($p.id) v$($p.version) passed SHA-256, binary & static security audit!" -ForegroundColor Green
+              }
+              finally {
+                if (Test-Path $tmpRoot) { Remove-Item -Path $tmpRoot -Recurse -Force -ErrorAction SilentlyContinue }
+              }
             }
           }
 
-          Write-Host "All $($seenIds.Count) community store feed(s) validated successfully!" -ForegroundColor Green
+          Write-Host "All $($seenIds.Count) pinned community store feed(s) passed full supply-chain verification!" -ForegroundColor Green
