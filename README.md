@@ -76,6 +76,8 @@
 
 欢迎社区开发者（或直接用 AI Agent Skill！）认领下面这些掌机高频刚需插件，提交 PR 即可上榜：
 
+- [ ] **AMD 真·DLSS 4 超分实验管理器 (`d4r-lab`)**：外部组件管理器模式对接 [countervolts/d4r](https://github.com/countervolts/d4r)（仅外链引导下载官方 Release 与本机模型缓存 `%LOCALAPPDATA%\d4r`，不二次打包 GPL/NVIDIA 文件），在 RDNA 3 / 3.5 (`8060S`) / 4 上按游戏一键部署、切换 DLSS 4 / 4.5 Transformer (`Preset K / M / L`) 与无损还原。
+- [ ] **DLSS 5 神经渲染 & OpenRR 光线重建助手 (`dlss-nr-openrr`)**：外部组件管理器模式对接 [TheAutomatic/dlss-5-amd-project](https://github.com/TheAutomatic/dlss-5-amd-project)（严守 PolyForm Noncommercial 许可与完整上游署名 `TheAutomatic` / `mochizuki0323` / `OpenRR`，不内嵌二进制），一键挂载 `dlssnr-amd.asi` + `openrr-amd.asi` 至 OptiScaler `plugins/`，管理 `MZ5` 画风码与快捷键防冲突（避开 `End` 插帧热键）。
 - [ ] **游戏内一键截屏翻译 (`ai-translate`)**：Win11 原生离线 OCR + OpenAI 兼容视觉 API，440px 侧栏一键翻译日/英文剧情对话与道具说明。
 - [ ] **反幻觉 AI 游戏攻略助手 (`ai-guide`)**：侧栏按当前运行游戏查支线/谜题/配装，可选外接本地 Agent 内核（如 `dsh`）联网查证攻略 Wiki，不塞重资产。
 - [ ] **单机云存档备份同步 (`save-sync`)**：自动扫描本地存档路径，支持 WebDAV / OneDrive / 局域网 NAS 一键备份与多设备同步。
